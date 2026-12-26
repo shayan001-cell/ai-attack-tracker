@@ -1,0 +1,481 @@
+// AI Attack Tracker database schema.
+// Public surfaces must read incidents only through src/lib/public-incidents.ts.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------------------
+// Staff accounts and login (tables used by the Better Auth library)
+// ---------------------------------------------------------------------------
+
+enum Role {
+  REVIEWER
+  ADMIN
+}
+
+model User {
+  id               String   @id
+  name             String
+  email            String   @unique
+  emailVerified    Boolean  @default(false)
+  image            String?
+  role             Role     @default(REVIEWER)
+  active           Boolean  @default(true)
+  twoFactorEnabled Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  sessions       Session[]
+  accounts       Account[]
+  twoFactors     TwoFactor[]
+  invitesSent    Invite[]           @relation("InviteInvitedBy")
+  approvals      Approval[]
+  revisions      IncidentRevision[]
+  auditLogs      AuditLog[]
+  reportsHandled PublicReport[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model TwoFactor {
+  id                      String    @id
+  secret                  String
+  backupCodes             String
+  userId                  String
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  verified                Boolean?  @default(true)
+  failedVerificationCount Int?      @default(0)
+  lockedUntil             DateTime?
+
+  @@index([secret])
+  @@index([userId])
+  @@map("twoFactor")
+}
+
+/// Rate-limit counters. Used by the login endpoints now and by public forms later.
+model RateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
+
+  @@map("rateLimit")
+}
+
+model Invite {
+  id          String    @id @default(cuid())
+  email       String
+  role        Role
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  invitedById String
+  invitedBy   User      @relation("InviteInvitedBy", fields: [invitedById], references: [id])
+  createdAt   DateTime  @default(now())
+
+  @@index([email])
+}
+
+// ---------------------------------------------------------------------------
+// Data collection
+// ---------------------------------------------------------------------------
+
+enum SourceStatus {
+  NEVER_RUN
+  OK
+  DEGRADED
+  FAILING
+  DISABLED
+}
+
+model Source {
+  id              String       @id @default(cuid())
+  key             String       @unique
+  name            String
+  kind            String
+  accessUrl       String
+  homepageUrl     String?
+  licence         String
+  creditLine      String
+  termsUrl        String?
+  termsCheckedAt  DateTime?
+  termsNotes      String?
+  enabled         Boolean      @default(false)
+  intervalMinutes Int          @default(60)
+  lastRunAt       DateTime?
+  lastSuccessAt   DateTime?
+  status          SourceStatus @default(NEVER_RUN)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  runs            IngestRun[]
+  rawItems        RawItem[]
+  incidentSources IncidentSource[]
+}
+
+enum IngestStatus {
+  RUNNING
+  SUCCESS
+  PARTIAL
+  FAILED
+}
+
+model IngestRun {
+  id           String       @id @default(cuid())
+  sourceId     String
+  source       Source       @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  startedAt    DateTime     @default(now())
+  finishedAt   DateTime?
+  status       IngestStatus @default(RUNNING)
+  itemsFetched Int          @default(0)
+  itemsNew     Int          @default(0)
+  error        String?
+
+  @@index([sourceId, startedAt])
+}
+
+/// A collected item exactly as received. Untrusted text: never treated as instructions.
+model RawItem {
+  id          String    @id @default(cuid())
+  sourceId    String
+  source      Source    @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  externalId  String
+  url         String?
+  title       String
+  excerpt     String?
+  publishedAt DateTime?
+  contentHash String
+  payload     Json
+  fetchedAt   DateTime  @default(now())
+
+  extractions     AiExtraction[]
+  incidentSources IncidentSource[]
+
+  @@unique([sourceId, externalId])
+  @@index([fetchedAt])
+}
+
+model AiExtraction {
+  id                   String    @id @default(cuid())
+  rawItemId            String
+  rawItem              RawItem   @relation(fields: [rawItemId], references: [id], onDelete: Cascade)
+  provider             String
+  model                String
+  promptVersion        String
+  output               Json
+  valid                Boolean
+  relevant             Boolean?
+  suggestedSeverity    Severity?
+  suggestedDuplicateId String?
+  error                String?
+  createdAt            DateTime  @default(now())
+
+  @@index([rawItemId])
+}
+
+// ---------------------------------------------------------------------------
+// Incidents and review
+// ---------------------------------------------------------------------------
+
+enum IncidentStatus {
+  NEW
+  IN_REVIEW
+  VERIFIED
+  REJECTED
+  MERGED
+}
+
+enum IncidentCategory {
+  USING_AI
+  ON_AI
+}
+
+enum AttackType {
+  DEEPFAKE_FRAUD
+  VOICE_CLONING
+  AI_PHISHING
+  AI_MALWARE
+  AUTOMATED_DISINFORMATION
+  PROMPT_INJECTION
+  JAILBREAK
+  DATA_POISONING
+  MODEL_THEFT
+  AI_SUPPLY_CHAIN
+  OTHER
+}
+
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum SafetyImpact {
+  UNKNOWN
+  NONE
+  WELLBEING_RISK
+  PHYSICAL_HARM_OR_ESSENTIAL_SERVICE
+  DEATH_OR_CRITICAL_INFRASTRUCTURE
+}
+
+enum Confidence {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum GeoScope {
+  COUNTRY
+  GLOBAL
+  UNKNOWN
+}
+
+enum IncidentOrigin {
+  AI
+  PUBLIC
+  MANUAL
+}
+
+enum DatePrecision {
+  DAY
+  MONTH
+  YEAR
+  UNKNOWN
+}
+
+model Incident {
+  id               String           @id @default(cuid())
+  slug             String           @unique
+  status           IncidentStatus   @default(NEW)
+  category         IncidentCategory
+  attackType       AttackType
+  title            String
+  summary          String
+  impact           String?
+  protectionAdvice String?
+  sector           String?
+
+  severity               Severity?
+  /// Set when a reviewer chose the level by hand because all three factors are unknown.
+  severityOverrideReason String?
+  /// null means unknown. Never a guess.
+  peopleAffected         Int?
+  /// Whole US dollars. null means unknown.
+  financialLossUsd       BigInt?
+  safetyImpact           SafetyImpact @default(UNKNOWN)
+  confidence             Confidence   @default(LOW)
+
+  occurredAt          DateTime?
+  occurredAtPrecision DatePrecision @default(UNKNOWN)
+  geoScope            GeoScope      @default(UNKNOWN)
+
+  origin         IncidentOrigin
+  /// Names of fields whose current value was written by the AI and not yet edited by a person.
+  aiFilledFields String[]
+  /// Raised on every content edit. Approvals are tied to a version.
+  version        Int            @default(1)
+  /// Sample rows are shown only in demo mode and never beside real data.
+  isSample       Boolean        @default(false)
+
+  mergedIntoId String?
+  mergedInto   Incident?  @relation("IncidentMerge", fields: [mergedIntoId], references: [id])
+  mergedFrom   Incident[] @relation("IncidentMerge")
+
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  countries IncidentCountry[]
+  sources   IncidentSource[]
+  timeline  TimelineEvent[]
+  approvals Approval[]
+  revisions IncidentRevision[]
+  reports   PublicReport[]
+
+  @@index([status, isSample, publishedAt])
+  @@index([attackType])
+  @@index([severity])
+}
+
+model IncidentCountry {
+  incidentId  String
+  incident    Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  /// ISO 3166-1 alpha-2, upper case.
+  countryCode String   @db.Char(2)
+
+  @@id([incidentId, countryCode])
+  @@index([countryCode])
+}
+
+model IncidentSource {
+  id          String   @id @default(cuid())
+  incidentId  String
+  incident    Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  sourceId    String?
+  source      Source?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  rawItemId   String?
+  rawItem     RawItem? @relation(fields: [rawItemId], references: [id], onDelete: SetNull)
+  url         String
+  title       String
+  publisher   String?
+  licenceNote String?
+  createdAt   DateTime @default(now())
+
+  @@index([incidentId])
+}
+
+model TimelineEvent {
+  id          String        @id @default(cuid())
+  incidentId  String
+  incident    Incident      @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  date        DateTime
+  precision   DatePrecision @default(DAY)
+  description String
+
+  @@index([incidentId, date])
+}
+
+enum ApprovalDecision {
+  APPROVE
+  REJECT
+}
+
+model Approval {
+  id              String           @id @default(cuid())
+  incidentId      String
+  incident        Incident         @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  reviewerId      String
+  reviewer        User             @relation(fields: [reviewerId], references: [id])
+  incidentVersion Int
+  decision        ApprovalDecision
+  note            String?
+  createdAt       DateTime         @default(now())
+
+  @@unique([incidentId, reviewerId, incidentVersion])
+}
+
+model IncidentRevision {
+  id          String   @id @default(cuid())
+  incidentId  String
+  incident    Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  version     Int
+  snapshot    Json
+  changedById String?
+  changedBy   User?    @relation(fields: [changedById], references: [id])
+  reason      String
+  /// Shown in the public change history once the incident is verified.
+  publicNote  String?
+  createdAt   DateTime @default(now())
+
+  @@unique([incidentId, version])
+}
+
+/// Append-only. The application never updates or deletes rows here.
+model AuditLog {
+  id         String   @id @default(cuid())
+  /// null means the system (for example the collection job).
+  actorId    String?
+  actor      User?    @relation(fields: [actorId], references: [id])
+  action     String
+  entityType String
+  entityId   String?
+  before     Json?
+  after      Json?
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@index([actorId])
+}
+
+enum PublicReportType {
+  NEW_INCIDENT
+  ERROR
+}
+
+enum PublicReportStatus {
+  NEW
+  ACCEPTED
+  DISMISSED
+}
+
+model PublicReport {
+  id           String             @id @default(cuid())
+  type         PublicReportType
+  incidentId   String?
+  incident     Incident?          @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+  description  String
+  sourceUrls   String[]
+  /// Optional, private, never shown publicly.
+  contactEmail String?
+  status       PublicReportStatus @default(NEW)
+  handledById  String?
+  handledBy    User?              @relation(fields: [handledById], references: [id])
+  ipHash       String?
+  createdAt    DateTime           @default(now())
+  handledAt    DateTime?
+
+  @@index([status, createdAt])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

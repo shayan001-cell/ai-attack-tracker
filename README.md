@@ -1,36 +1,105 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AI Attack Tracker
 
-## Getting Started
+A public dashboard of AI-related attacks worldwide. AI collects and drafts incidents, and
+people verify them before anything is published.
 
-First, run the development server:
+It tracks two categories:
+
+1. **Attacks using AI**: deepfake fraud, voice cloning, AI phishing, AI-written malware, automated disinformation.
+2. **Attacks on AI systems**: prompt injection, jailbreaks, data poisoning, model theft, AI supply-chain compromise.
+
+## Build status
+
+The app is built in five stages. This README is updated at the end of each.
+
+| Stage | Scope | Status |
+| --- | --- | --- |
+| a | Database, login, roles | Done |
+| b | Review queue and audit log | Not started |
+| c | Public dashboard | Not started |
+| d | Data collection and AI drafting | Not started |
+| e | Public reports, API, tests, deployment | Not started |
+
+What exists today: the full database schema, invite-only staff accounts with required
+two-factor authentication, Reviewer and Admin roles enforced on the server, a user
+management page, and sample data for a separate demo mode. There is no public dashboard,
+no data collection and no deployment guide yet.
+
+## Requirements
+
+- Node.js 22 or newer
+- PostgreSQL 16 or newer
+- Google Chrome, only for the end-to-end tests
+
+## Setup
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env        # then fill in the values
+npm run db:migrate          # create the tables
+ADMIN_EMAIL="you@example.org" ADMIN_NAME="Your Name" ADMIN_PASSWORD="at-least-12-characters" npm run create-admin
+npm run dev                 # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Sign in at `/login`. The first sign-in sends you to two-factor setup, which every staff
+account must complete before it can do anything else.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Environment variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `BETTER_AUTH_SECRET` | Secret for sessions. Generate with `openssl rand -base64 32` |
+| `BETTER_AUTH_URL` | Public address of the site, used in invitation links |
+| `DEMO_MODE` | `true` shows only labelled sample data, never real data. Keep `false` in production |
+| `TEST_DATABASE_URL` | A separate throwaway database for the tests |
 
-## Learn More
+All keys and secrets live in environment variables. Nothing secret is committed.
 
-To learn more about Next.js, take a look at the following resources:
+## Accounts and roles
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- There is no public sign-up. An admin creates an invitation on `/admin/users` and sends the
+  one-time link, which expires after 7 days.
+- **Reviewer**: review work (the queue arrives in Stage b).
+- **Admin**: everything a reviewer can do, plus managing users. Sources and settings pages arrive later.
+- Role checks run on the server in two layers: every staff page calls `requireStaff()`
+  (`src/lib/authz.ts`), and every function that changes data calls `assertCan()`
+  (`src/lib/permissions.ts`) again.
+- Role changes and disabling an account need a reason and are written to the audit log.
+  Disabling signs the person out at once. The last active admin cannot be removed.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Sample data and demo mode
 
-## Deploy on Vercel
+`npm run seed:sample` inserts invented incidents marked `isSample`. They appear only when
+`DEMO_MODE="true"`, under a banner on every page. Demo mode never shows real rows and normal
+mode never shows sample rows. This rule lives in one file, `src/lib/public-incidents.ts`,
+which is the only module public pages, the API, exports and RSS may use to read incidents.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Tests
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm test            # rules and database tests (needs TEST_DATABASE_URL)
+npm run test:e2e    # builds the app and runs browser tests, including accessibility checks
+npm run typecheck
+npm run lint
+```
+
+Apply the migrations to the test database once before running tests:
+
+```bash
+DATABASE_URL="$TEST_DATABASE_URL" npm run db:migrate
+```
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `prisma/schema.prisma` | Database schema |
+| `src/lib/` | Server logic: auth, role rules, user management, audit log, public incident queries |
+| `src/app/` | Pages. `(staff)` holds the signed-in area |
+| `scripts/` | `create-admin` and `seed-sample` |
+| `tests/`, `e2e/` | Automated tests |
+
+## Still to come in this README
+
+Deployment (Stage e) and how to add a new data source (Stage d).
