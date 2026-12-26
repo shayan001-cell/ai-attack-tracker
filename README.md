@@ -15,7 +15,7 @@ The app is built in five stages. This README is updated at the end of each.
 | Stage | Scope | Status |
 | --- | --- | --- |
 | a | Database, login, roles | Done |
-| b | Review queue and audit log | Not started |
+| b | Review queue and audit log | Done, awaiting review |
 | c | Public dashboard | Not started |
 | d | Data collection and AI drafting | Not started |
 | e | Public reports, API, tests, deployment | Not started |
@@ -61,7 +61,7 @@ All keys and secrets live in environment variables. Nothing secret is committed.
 
 - There is no public sign-up. An admin creates an invitation on `/admin/users` and sends the
   one-time link, which expires after 7 days.
-- **Reviewer**: review work (the queue arrives in Stage b).
+- **Reviewer**: the review queue (`/review`) and the audit log (`/audit`).
 - **Admin**: everything a reviewer can do, plus managing users. Sources and settings pages arrive later.
 - Role checks run on the server in two layers: every staff page calls `requireStaff()`
   (`src/lib/authz.ts`), and every function that changes data calls `assertCan()`
@@ -69,9 +69,28 @@ All keys and secrets live in environment variables. Nothing secret is committed.
 - Role changes and disabling an account need a reason and are written to the audit log.
   Disabling signs the person out at once. The last active admin cannot be removed.
 
+## Review workflow
+
+All rules live in `src/lib/review.ts`; pages and form actions only call it.
+
+- Status flow: New, In review, then Verified, Rejected or Merged. Verified and Rejected
+  incidents can be reopened, which takes a Verified one off the public site at once.
+- Nothing is public until it is Verified. Approval needs four ticked confirmations (sources
+  checked, no exploit or malicious prompt, no personal data, no unproven accusation), a
+  severity and at least one source.
+- Severity comes from the rules in `src/lib/severity.ts` (people affected, financial loss,
+  safety impact; the highest factor wins). A reviewer can choose a level, with a reason, only
+  when all three facts are unknown.
+- High and Critical incidents need approvals from two different reviewers. Low and Medium need one.
+- Every edit needs a reason, creates a new version and cancels earlier approvals.
+- The review page shows the collected source text beside the draft and marks fields that
+  were filled by AI and not yet edited by a person. Source text is displayed only, never obeyed.
+- Every change writes an audit entry (who, what, when, why, before and after). There is no
+  code path that edits or deletes audit entries.
+
 ## Sample data and demo mode
 
-`npm run seed:sample` inserts invented incidents marked `isSample`. They appear only when
+`npm run seed:sample` (or the "Load sample incidents" button an admin sees on `/review` in demo mode) inserts invented incidents marked `isSample`. They appear only when
 `DEMO_MODE="true"`, under a banner on every page. Demo mode never shows real rows and normal
 mode never shows sample rows. This rule lives in one file, `src/lib/public-incidents.ts`,
 which is the only module public pages, the API, exports and RSS may use to read incidents.
