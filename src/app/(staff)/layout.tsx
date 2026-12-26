@@ -23,6 +23,11 @@ async function StaffNav() {
               Review queue
             </Link>
           </li>
+          <li>
+            <Link href="/audit" className={navLink}>
+              Audit log
+            </Link>
+          </li>
           {hasRole(actor, "ADMIN") ? (
             <li>
               <Link href="/admin/users" className={navLink}>

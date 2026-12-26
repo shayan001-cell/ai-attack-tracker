@@ -77,6 +77,8 @@ export async function signOut(page: Page) {
 
 /** Fail on any WCAG 2.2 A or AA rule that axe can detect on the current page. */
 export async function expectAccessible(page: Page) {
+  // The title of a signed-in page arrives with the streamed content, so wait for it.
+  await expect(page).toHaveTitle(/\S/);
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
