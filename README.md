@@ -52,6 +52,7 @@ account must complete before it can do anything else.
 | `BETTER_AUTH_SECRET` | Secret for sessions. Generate with `openssl rand -base64 32` |
 | `BETTER_AUTH_URL` | Public address of the site, used in invitation links |
 | `DEMO_MODE` | `true` shows only labelled sample data, never real data. Keep `false` in production |
+| `SETUP_CODE` | One-time code for creating the first admin at `/setup`. Optional |
 | `TEST_DATABASE_URL` | A separate throwaway database for the tests |
 
 All keys and secrets live in environment variables. Nothing secret is committed.
@@ -100,6 +101,20 @@ DATABASE_URL="$TEST_DATABASE_URL" npm run db:migrate
 | `scripts/` | `create-admin` and `seed-sample` |
 | `tests/`, `e2e/` | Automated tests |
 
+## Putting it on the web (Vercel and Neon)
+
+1. Import this repository as a new project at vercel.com.
+2. In the project, open **Storage**, create a **Neon** PostgreSQL database and connect it.
+   This adds `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for you.
+3. Add two environment variables: `BETTER_AUTH_SECRET` (from `openssl rand -base64 32`) and
+   `SETUP_CODE` (any private text of 16 characters or more).
+4. Deploy. `vercel.json` applies the database migrations before each build.
+5. Open `https://YOUR-SITE/setup?code=YOUR_SETUP_CODE` once to create the first admin.
+   Setup closes for good as soon as the first account exists.
+
+`BETTER_AUTH_URL` is optional on Vercel, because the site address is worked out from
+Vercel's own variables. Set it when you add a custom domain.
+
 ## Still to come in this README
 
-Deployment (Stage e) and how to add a new data source (Stage d).
+A full deployment guide with Docker (Stage e) and how to add a new data source (Stage d).

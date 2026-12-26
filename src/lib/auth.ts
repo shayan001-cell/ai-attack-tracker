@@ -4,9 +4,12 @@ import { nextCookies } from "better-auth/next-js";
 import { twoFactor } from "better-auth/plugins";
 import { prisma } from "./db";
 import { PASSWORD_MIN_LENGTH } from "./env";
+import { extraTrustedOrigins, siteUrl } from "./site-url";
 
 export const auth = betterAuth({
   appName: "AI Attack Tracker",
+  baseURL: siteUrl(),
+  trustedOrigins: extraTrustedOrigins(),
   database: prismaAdapter(prisma, { provider: "postgresql" }),
   emailAndPassword: {
     enabled: true,

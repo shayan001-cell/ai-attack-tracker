@@ -3,14 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { toActionError, type ActionState } from "@/lib/action-result";
 import { getActor } from "@/lib/authz";
+import { siteUrl } from "@/lib/site-url";
 import { createInvite, revokeInvite, setUserActive, setUserRole } from "@/lib/users";
 
 // Each action reads the signed-in person on the server and passes them to a
 // service function, which checks the admin role again before changing anything.
-
-function siteUrl() {
-  return (process.env.BETTER_AUTH_URL ?? "http://localhost:3000").replace(/\/$/, "");
-}
 
 export async function inviteAction(_prev: ActionState, form: FormData): Promise<ActionState> {
   try {
